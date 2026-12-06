@@ -1,6 +1,7 @@
 #ifndef TRITON_CONVERSION_COMMON_IR_TO_WARP_IR_CONVERSION_H
 #define TRITON_CONVERSION_COMMON_IR_TO_WARP_IR_CONVERSION_H
 
+#include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Transforms/DialectConversion.h"
 
@@ -12,6 +13,9 @@ namespace triton {
 namespace warp {
 #define GEN_PASS_DECL
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h.inc"
+
+void convertTritonLoadsToWarpIR(ModuleOp module, int numWarps,
+                                int threadsPerWarp, int numCTAs);
 
 void populateCommonIRPatterns(RewritePatternSet &patterns,
                               TypeConverter &typeConverter);

@@ -27,7 +27,8 @@ WarpTypeConverter::WarpTypeConverter(MLIRContext *context,
   addConversion([this](RankedTensorType t) -> Type {           
       if (t.getEncoding() || t.getRank() == 0)
         return t;
-      auto warpLayout = inferDistribution(this->context, t.getShape(), this->numWarps, this->threadsPerWarp);
+      auto warpLayout = inferDistribution(this->context, t.getShape(), this->numWarps, this->threadsPerWarp,
+                                          this->numCTAs);
       auto elementsPerThread = warpLayout.getElementsPerThread();
       auto threadsPerWarp = warpLayout.getThreadsPerWarp();
       SmallVector<int64_t> shapeOfSingleWarp(elementsPerThread.size());

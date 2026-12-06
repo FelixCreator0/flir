@@ -105,6 +105,41 @@ class MakeRangeOpConversionPattern : public OpConversionPattern<triton::MakeRang
     }
 };
 
+static void replaceWithWarpLoad(RewriterBase &rewriter, triton::LoadOp op,
+                                Type resultType, Value ptr, Value mask,
+                                Value other, DistributionAttr distribution) {
+  auto load = warp::LoadOp::create(
+      rewriter, op.getLoc(), resultType, ptr, mask, other,
+      op.getBoundaryCheckAttr(), op.getPaddingAttr(), op.getCacheAttr(),
+      op.getEvictAttr(), op.getIsVolatileAttr(), op.getFlagtreeHintsAttr(),
+      distribution);
+  load->setDiscardableAttrs(op->getDiscardableAttrDictionary());
+  rewriter.replaceOp(op, load.getResult());
+}
+
+void convertTritonLoadsToWarpIR(ModuleOp module, int numWarps,
+                                int threadsPerWarp, int numCTAs) {
+  IRRewriter rewriter(module.getContext());
+  module.walk([&](triton::LoadOp op) {
+    auto type = dyn_cast<RankedTensorType>(op.getType());
+    auto pointers = dyn_cast<RankedTensorType>(op.getPtr().getType());
+    if (!type || type.getRank() == 0 || type.getEncoding() || !pointers)
+      return;
+    auto pointer = dyn_cast<triton::PointerType>(pointers.getElementType());
+    constexpr int globalAddressSpace = 1;
+    if (!pointer || pointer.getAddressSpace() != globalAddressSpace)
+      return;
+
+    // Keep the full tile and surrounding SSA types. The TTGIR converter will
+    // lay out the address, mask and fallback producers along with the load.
+    auto distribution = inferDistribution(module.getContext(), type.getShape(),
+                                          numWarps, threadsPerWarp, numCTAs);
+    rewriter.setInsertionPoint(op);
+    replaceWithWarpLoad(rewriter, op, type, op.getPtr(), op.getMask(),
+                        op.getOther(), distribution);
+  });
+}
+
 class LoadOpConversionPattern : public OpConversionPattern<triton::LoadOp> {
   using OpConversionPattern::OpConversionPattern;
   public:
@@ -115,16 +150,11 @@ class LoadOpConversionPattern : public OpConversionPattern<triton::LoadOp> {
   LogicalResult
   matchAndRewrite(triton::LoadOp op, OpAdaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto tensorTy = dyn_cast<RankedTensorType>(op.getResult().getType());
-    auto resultTy = getTypeConverter()->convertType(op.getResult().getType());
-    auto newOp = rewriter.create<warp::LoadOp>(
-        op.getLoc(), TypeRange{resultTy}, 
-        adaptor.getPtr(), adaptor.getMask(), adaptor.getOther(),
-        op.getBoundaryCheckAttr(), op.getPaddingAttr(), op.getCacheAttr(),
-        op.getEvictAttr(), op.getIsVolatileAttr(), op.getFlagtreeHintsAttr()
-    );
-    newOp->setDiscardableAttrs(op->getDiscardableAttrDictionary());
-    rewriter.replaceOp(op, newOp->getResults());
+    Type resultType = getTypeConverter()->convertType(op.getType());
+    if (!resultType)
+      return failure();
+    replaceWithWarpLoad(rewriter, op, resultType, adaptor.getPtr(),
+                        adaptor.getMask(), adaptor.getOther(), {});
     return success();
 }
 };

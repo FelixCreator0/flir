@@ -47,15 +47,16 @@ class WarpIR_Op<string mnemonic, list<Trait> traits = []> :
 
 
 def WarpIR_LoadOp :
-    WarpIR_Op<"load", [MemoryEffects<[MemRead]>,AttrSizedOperandSegments]> {
+    WarpIR_Op<"load", [DeclareOpInterfaceMethods<MemoryEffectsOpInterface>,
+                       AttrSizedOperandSegments]> {
 
   let summary = "Cooperative warp-level load";
 
   let description = [{
     Loads a tensor cooperatively across all lanes of a warp.
 
-    Unlike tt.load, the operation explicitly describes the distribution
-    of the loaded elements among warp lanes.
+    The distribution of loaded elements among warp lanes is recorded in the
+    distribution attribute or in the result tensor encoding.
   }];
 
   let arguments = (ins
@@ -69,8 +70,9 @@ def WarpIR_LoadOp :
     DefaultValuedAttr<TT_EvictionPolicyAttr, "::mlir::triton::EvictionPolicy::NORMAL">:$evict,
     DefaultValuedAttr<BoolAttr, "false">:$isVolatile,
     // begin flagtree tle
-    DefaultValuedAttr<StrAttr, "\"\"">:$flagtree_hints
+    DefaultValuedAttr<StrAttr, "\"\"">:$flagtree_hints,
     // end flagtree tle
+    OptionalAttr<Warp_DistributionAttr>:$distribution
   );
 
   let results = (outs

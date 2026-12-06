@@ -58,6 +58,11 @@ class CommonIRToWarpIRPass
 
     void runOnOperation() override {
         auto moduleOp = getOperation();
+        if (loadOnly) {
+            convertTritonLoadsToWarpIR(moduleOp, numWarps, threadsPerWarp,
+                                      numCTAs);
+            return;
+        }
         mlir::RewritePatternSet patterns(&getContext());
         ConversionTarget target(*moduleOp.getContext());
         WarpTypeConverter typeConverter(&getContext(), numWarps, threadsPerWarp, numCTAs);
