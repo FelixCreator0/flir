@@ -135,19 +135,26 @@ def TT_BroadcastOp : WarpIR_Op<"broadcast", [Pure,
 //===----------------------------------------------------------------------===//
 
 def WarpIR_StoreOp :
-    WarpIR_Op<"store", [MemoryEffects<[MemWrite]>]> {
+    WarpIR_Op<"store", [DeclareOpInterfaceMethods<MemoryEffectsOpInterface>]> {
 
   let summary = "Cooperative warp-level store";
 
   let arguments = (ins
-    Warp_RegType:$src,
-    Warp_PtrType:$dst,
+    AnyTypeOf<[TT_Type, Warp_RegType]>:$value,
+    AnyTypeOf<[TT_PtrLike, TT_TensorPtr, Warp_PtrType]>:$ptr,
+    Optional<TT_BoolLike>:$mask,
+    DefaultValuedAttr<DenseI32ArrayAttr, "::llvm::ArrayRef<int32_t>{}">:$boundaryCheck,
+    DefaultValuedAttr<TT_CacheModifierAttr, "::mlir::triton::CacheModifier::NONE">:$cache,
+    DefaultValuedAttr<TT_EvictionPolicyAttr, "::mlir::triton::EvictionPolicy::NORMAL">:$evict,
+    OptionalAttr<BoolAttr>:$isVolatile,
+    OptionalAttr<StrAttr>:$flagtree_hints,
+    OptionalAttr<Warp_DistributionAttr>:$distribution,
     OptionalAttr<Warp_DistributionAttr>:$layout
   );
 
   let assemblyFormat = [{
-    $src `->` $dst attr-dict
-    `:` type($src) `,` type($dst)
+    $value `->` $ptr (`,` $mask^)? attr-dict
+    `:` type($value) `,` type($ptr) (`,` type($mask)^)?
   }];
 }
 

@@ -117,26 +117,46 @@ static void replaceWithWarpLoad(RewriterBase &rewriter, triton::LoadOp op,
   rewriter.replaceOp(op, load.getResult());
 }
 
-void convertTritonLoadsToWarpIR(ModuleOp module, int numWarps,
-                                int threadsPerWarp, int numCTAs) {
+static void replaceWithWarpStore(RewriterBase &rewriter, triton::StoreOp op,
+                                 DistributionAttr distribution) {
+  auto store = warp::StoreOp::create(
+      rewriter, op.getLoc(), op.getValue(), op.getPtr(), op.getMask(),
+      op.getBoundaryCheckAttr(), op.getCacheAttr(), op.getEvictAttr(),
+      op->getAttrOfType<BoolAttr>("tt.is_volatile"),
+      op->getAttrOfType<StringAttr>("tt.flagtree_hints"), distribution,
+      /*layout=*/nullptr);
+  store->setDiscardableAttrs(op->getDiscardableAttrDictionary());
+  rewriter.eraseOp(op);
+}
+
+void convertTritonOpsProgressively(ModuleOp module, int numWarps,
+                                   int threadsPerWarp, int numCTAs) {
   IRRewriter rewriter(module.getContext());
-  module.walk([&](triton::LoadOp op) {
-    auto type = dyn_cast<RankedTensorType>(op.getType());
-    auto pointers = dyn_cast<RankedTensorType>(op.getPtr().getType());
-    if (!type || type.getRank() == 0 || type.getEncoding() || !pointers)
-      return;
+  auto getDistribution = [&](Type valueType, Value ptr) -> DistributionAttr {
+    auto type = dyn_cast<RankedTensorType>(valueType);
+    auto pointers = dyn_cast<RankedTensorType>(ptr.getType());
+    if (!type || type.getRank() == 0 || type.getEncoding() || !pointers ||
+        pointers.getEncoding())
+      return {};
     auto pointer = dyn_cast<triton::PointerType>(pointers.getElementType());
     constexpr int globalAddressSpace = 1;
     if (!pointer || pointer.getAddressSpace() != globalAddressSpace)
-      return;
+      return {};
+    return inferDistribution(module.getContext(), type.getShape(), numWarps,
+                             threadsPerWarp, numCTAs);
+  };
 
-    // Keep the full tile and surrounding SSA types. The TTGIR converter will
-    // lay out the address, mask and fallback producers along with the load.
-    auto distribution = inferDistribution(module.getContext(), type.getShape(),
-                                          numWarps, threadsPerWarp, numCTAs);
+  // Preserve the full tile and its SSA types until the TTGIR conversion.
+  module.walk([&](Operation *op) {
     rewriter.setInsertionPoint(op);
-    replaceWithWarpLoad(rewriter, op, type, op.getPtr(), op.getMask(),
-                        op.getOther(), distribution);
+    if (auto load = dyn_cast<triton::LoadOp>(op)) {
+      if (auto dist = getDistribution(load.getType(), load.getPtr()))
+        replaceWithWarpLoad(rewriter, load, load.getType(), load.getPtr(),
+                            load.getMask(), load.getOther(), dist);
+    } else if (auto store = dyn_cast<triton::StoreOp>(op)) {
+      if (auto dist = getDistribution(store.getValue().getType(), store.getPtr()))
+        replaceWithWarpStore(rewriter, store, dist);
+    }
   });
 }
 

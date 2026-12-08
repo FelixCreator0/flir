@@ -40,7 +40,45 @@ LogicalResult LoadOp::verify() {
   return success();
 }
 
+void StoreOp::getEffects(
+    SmallVectorImpl<SideEffects::EffectInstance<MemoryEffects::Effect>>
+        &effects) {
+  if (isa<PtrType>(getPtr().getType())) {
+    effects.emplace_back(MemoryEffects::Write::get(), &getPtrMutable());
+    return;
+  }
+  effects.emplace_back(MemoryEffects::Write::get(), &getPtrMutable(),
+                       triton::GlobalMemory::get());
+}
+
 LogicalResult StoreOp::verify() {
+  if (isa<RegType>(getValue().getType()) || isa<PtrType>(getPtr().getType())) {
+    if (!isa<RegType>(getValue().getType()) ||
+        !isa<PtrType>(getPtr().getType()) || getMask() || getDistributionAttr())
+      return emitOpError("expected a warp register and pointer for a legacy store");
+    return success();
+  }
+
+  auto valueType = dyn_cast<RankedTensorType>(getValue().getType());
+  auto ptrType = dyn_cast<RankedTensorType>(getPtr().getType());
+  if (!valueType || !ptrType || valueType.getRank() == 0 ||
+      valueType.getShape() != ptrType.getShape() ||
+      valueType.getEncoding() != ptrType.getEncoding())
+    return emitOpError(
+        "expected a value and pointer tensor with matching shape and encoding");
+
+  auto pointer = dyn_cast<triton::PointerType>(ptrType.getElementType());
+  if (!pointer || pointer.getAddressSpace() != 1 ||
+      pointer.getPointeeType() != valueType.getElementType())
+    return emitOpError("expected global pointers to the value element type");
+
+  if (Value mask = getMask()) {
+    auto maskType = dyn_cast<RankedTensorType>(mask.getType());
+    if (!maskType || !maskType.getElementType().isInteger(1) ||
+        maskType.getShape() != valueType.getShape() ||
+        maskType.getEncoding() != valueType.getEncoding())
+      return emitOpError("expected an i1 mask with matching shape and encoding");
+  }
   return success();
 }
 LogicalResult ExpandDimsOp::verify() {

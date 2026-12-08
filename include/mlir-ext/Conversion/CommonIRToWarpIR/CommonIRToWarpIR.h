@@ -14,8 +14,8 @@ namespace warp {
 #define GEN_PASS_DECL
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h.inc"
 
-void convertTritonLoadsToWarpIR(ModuleOp module, int numWarps,
-                                int threadsPerWarp, int numCTAs);
+void convertTritonOpsProgressively(ModuleOp module, int numWarps,
+                                   int threadsPerWarp, int numCTAs);
 
 void populateCommonIRPatterns(RewritePatternSet &patterns,
                               TypeConverter &typeConverter);

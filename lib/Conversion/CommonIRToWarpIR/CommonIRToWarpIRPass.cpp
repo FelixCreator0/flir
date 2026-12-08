@@ -58,9 +58,9 @@ class CommonIRToWarpIRPass
 
     void runOnOperation() override {
         auto moduleOp = getOperation();
-        if (loadOnly) {
-            convertTritonLoadsToWarpIR(moduleOp, numWarps, threadsPerWarp,
-                                      numCTAs);
+        if (progressive) {
+            convertTritonOpsProgressively(moduleOp, numWarps, threadsPerWarp,
+                                          numCTAs);
             return;
         }
         mlir::RewritePatternSet patterns(&getContext());
