@@ -148,6 +148,8 @@ def WarpIR_StoreOp :
     DefaultValuedAttr<TT_EvictionPolicyAttr, "::mlir::triton::EvictionPolicy::NORMAL">:$evict,
     OptionalAttr<BoolAttr>:$isVolatile,
     OptionalAttr<StrAttr>:$flagtree_hints,
+    // Tensor stores use distribution. Legacy !warp.reg / !warp.ptr stores
+    // keep the layout spelling so existing IR can still be read.
     OptionalAttr<Warp_DistributionAttr>:$distribution,
     OptionalAttr<Warp_DistributionAttr>:$layout
   );

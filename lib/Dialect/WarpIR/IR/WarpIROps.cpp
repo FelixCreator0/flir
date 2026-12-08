@@ -54,10 +54,15 @@ void StoreOp::getEffects(
 LogicalResult StoreOp::verify() {
   if (isa<RegType>(getValue().getType()) || isa<PtrType>(getPtr().getType())) {
     if (!isa<RegType>(getValue().getType()) ||
-        !isa<PtrType>(getPtr().getType()) || getMask() || getDistributionAttr())
+        !isa<PtrType>(getPtr().getType()) || getMask())
       return emitOpError("expected a warp register and pointer for a legacy store");
+    if (getDistributionAttr())
+      return emitOpError("legacy stores use the layout attribute");
     return success();
   }
+
+  if (getLayoutAttr())
+    return emitOpError("tensor stores use the distribution attribute");
 
   auto valueType = dyn_cast<RankedTensorType>(getValue().getType());
   auto ptrType = dyn_cast<RankedTensorType>(getPtr().getType());
