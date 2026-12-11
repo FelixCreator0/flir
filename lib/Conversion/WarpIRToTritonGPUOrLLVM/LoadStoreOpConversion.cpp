@@ -1,93 +1,65 @@
-#include "mlir-ext/Conversion/WarpIRToTritonGPUOrLLVM/WarpIRToTritonGPU.h"
-#include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
-#include "mlir/Transforms/DialectConversion.h"
-#include "triton/Dialect/Triton/IR/Dialect.h"
-#include "triton/Dialect/TritonGPU/IR/Dialect.h"
-
-#include <functional>
-#include <numeric>
+#include "mlir-ext/Conversion/WarpIRToTritonGPUOrLLVM/WarpIRToLLVM.h"
+#include "mlir-ext/Dialect/WarpIR/IR/WarpIRLayout.h"
 
 namespace mlir::triton::warp {
 namespace {
 
-static LogicalResult
-checkDistribution(Operation *op, RankedTensorType type,
-                  DistributionAttr distribution,
-                  ConversionPatternRewriter &rewriter) {
-  auto layout = type ? dyn_cast_or_null<gpu::BlockedEncodingAttr>(
-                           type.getEncoding())
-                     : gpu::BlockedEncodingAttr{};
-  if (!layout || !distribution)
-    return rewriter.notifyMatchFailure(op,
-                                       "expected a blocked layout and warp distribution");
-  auto threads = layout.getThreadsPerWarp();
-  auto warpSize =
-      std::accumulate(threads.begin(), threads.end(), 1, std::multiplies<>());
-  if (distribution.getWarpSize() != warpSize ||
-      distribution.getThreadsPerWarp() != threads ||
-      distribution.getElementsPerThread() != layout.getSizePerThread() ||
-      distribution.getOrder() != layout.getOrder())
-    return rewriter.notifyMatchFailure(
-        op, "warp distribution disagrees with TTGIR layout");
-  return success();
-}
+template <typename Op>
+class MemoryOpConversion : public ConvertOpToLLVMPattern<Op> {
+  using Adaptor = typename Op::Adaptor;
+  using Lower = std::function<LogicalResult(
+      Op, Adaptor, ConversionPatternRewriter &)>;
 
-class LoadOpConversion : public OpConversionPattern<warp::LoadOp> {
 public:
-  using OpConversionPattern::OpConversionPattern;
+  MemoryOpConversion(LLVMTypeConverter &converter, PatternBenefit benefit,
+                     Lower lower)
+      : ConvertOpToLLVMPattern<Op>(converter, benefit),
+        lower(std::move(lower)) {}
 
   LogicalResult
-  matchAndRewrite(warp::LoadOp op, OpAdaptor adaptor,
+  matchAndRewrite(Op op, Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto resultType = dyn_cast_or_null<RankedTensorType>(
-        getTypeConverter()->convertType(op.getResult()));
-    if (failed(checkDistribution(op, resultType, op.getDistributionAttr(),
-                                 rewriter)))
-      return failure();
-
-    auto load = triton::LoadOp::create(
-        rewriter, op.getLoc(), resultType, adaptor.getPtr(), adaptor.getMask(),
-        adaptor.getOther(), op.getBoundaryCheckAttr(), op.getPaddingAttr(),
-        op.getCacheAttr(), op.getEvictAttr(), op.getIsVolatileAttr(),
-        op.getFlagtreeHintsAttr());
-    load->setDiscardableAttrs(op->getDiscardableAttrDictionary());
-    rewriter.replaceOp(op, load.getResult());
-    return success();
+    auto pointer = dyn_cast<RankedTensorType>(op.getPtr().getType());
+    auto layout = pointer ? dyn_cast_or_null<gpu::BlockedEncodingAttr>(
+                                pointer.getEncoding())
+                          : gpu::BlockedEncodingAttr{};
+    if (!layout || llvm::any_of(layout.getWarpsPerCTA(),
+                               [](unsigned count) { return count != 1; }))
+      return rewriter.notifyMatchFailure(
+          op, "expected the single-warp GPU layout on the pointer tensor");
+    return lower(op, adaptor, rewriter);
   }
-};
 
-class StoreOpConversion : public OpConversionPattern<warp::StoreOp> {
-public:
-  using OpConversionPattern::OpConversionPattern;
-
-  LogicalResult
-  matchAndRewrite(warp::StoreOp op, OpAdaptor adaptor,
-                  ConversionPatternRewriter &rewriter) const override {
-    auto type = dyn_cast<RankedTensorType>(adaptor.getValue().getType());
-    if (failed(checkDistribution(op, type, op.getDistributionAttr(), rewriter)))
-      return failure();
-
-    auto store = triton::StoreOp::create(
-        rewriter, op.getLoc(), adaptor.getPtr(), adaptor.getValue(),
-        adaptor.getMask(), op.getBoundaryCheckAttr(), op.getCacheAttr(),
-        op.getEvictAttr());
-    store->setDiscardableAttrs(op->getDiscardableAttrDictionary());
-    if (auto attr = op.getIsVolatileAttr())
-      store->setAttr("tt.is_volatile", attr);
-    if (auto attr = op.getFlagtreeHintsAttr())
-      store->setAttr("tt.flagtree_hints", attr);
-    rewriter.eraseOp(op);
-    return success();
-  }
+private:
+  Lower lower;
 };
 
 } // namespace
 
-void populateWarpIRToTritonGPUPatterns(TypeConverter &typeConverter,
-                                      RewritePatternSet &patterns,
-                                      ConversionTarget &target) {
-  target.addIllegalOp<warp::LoadOp, warp::StoreOp>();
-  patterns.add<LoadOpConversion, StoreOpConversion>(typeConverter, patterns.getContext());
+void addWarpTensorToLLVMTypeConversion(LLVMTypeConverter &converter) {
+  converter.addConversion(
+      [&converter](RankedTensorType type) -> std::optional<Type> {
+        auto layout = dyn_cast_or_null<DistributionAttr>(type.getEncoding());
+        if (!layout)
+          return std::nullopt;
+        auto blocked = type.cloneWithEncoding(asBlockedEncoding(layout));
+        Type element = converter.convertType(type.getElementType());
+        if (!element)
+          return Type{};
+        SmallVector<Type> fields(gpu::getTotalElemsPerThread(blocked), element);
+        return LLVM::LLVMStructType::getLiteral(type.getContext(), fields);
+      });
+}
+
+void populateWarpIRToLLVMMemoryPatterns(LLVMTypeConverter &converter,
+                                        RewritePatternSet &patterns,
+                                        PatternBenefit benefit,
+                                        LowerWarpLoad lowerLoad,
+                                        LowerWarpStore lowerStore) {
+  patterns.add<MemoryOpConversion<LoadOp>>(converter, benefit,
+                                           std::move(lowerLoad));
+  patterns.add<MemoryOpConversion<StoreOp>>(converter, benefit,
+                                            std::move(lowerStore));
 }
 
 } // namespace mlir::triton::warp

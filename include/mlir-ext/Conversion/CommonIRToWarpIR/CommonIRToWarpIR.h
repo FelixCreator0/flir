@@ -14,8 +14,7 @@ namespace warp {
 #define GEN_PASS_DECL
 #include "mlir-ext/Conversion/CommonIRToWarpIR/Passes.h.inc"
 
-void convertTritonOpsProgressively(ModuleOp module, int numWarps,
-                                   int threadsPerWarp, int numCTAs);
+bool isGlobalTensorMemoryAccess(Type valueType, Value ptr);
 
 void populateCommonIRPatterns(RewritePatternSet &patterns,
                               TypeConverter &typeConverter);
@@ -23,6 +22,9 @@ void populateCommonIRPatterns(RewritePatternSet &patterns,
 void populateTritonPatterns(RewritePatternSet &patterns,
                             TypeConverter &typeConverter, int numWarps,
                             int threadsPerWarp, int numCTAs);
+
+void populateTritonMemoryPatterns(RewritePatternSet &patterns,
+                                  TypeConverter &typeConverter);
 
 } // namespace warp
 } // namespace triton
