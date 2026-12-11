@@ -1,5 +1,5 @@
-#ifndef TRITON_DIALECT_WARP_IR_LAYOUT_H
-#define TRITON_DIALECT_WARP_IR_LAYOUT_H
+#ifndef TRITON_CONVERSION_WARP_IR_LAYOUT_H
+#define TRITON_CONVERSION_WARP_IR_LAYOUT_H
 
 #include "mlir-ext/Dialect/WarpIR/IR/WarpIRDialect.h"
 #include "triton/Dialect/TritonGPU/IR/Dialect.h"

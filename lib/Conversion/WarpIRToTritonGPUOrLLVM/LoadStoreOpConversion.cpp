@@ -1,5 +1,5 @@
+#include "mlir-ext/Conversion/WarpIRToTritonGPUOrLLVM/WarpIRLayout.h"
 #include "mlir-ext/Conversion/WarpIRToTritonGPUOrLLVM/WarpIRToLLVM.h"
-#include "mlir-ext/Dialect/WarpIR/IR/WarpIRLayout.h"
 
 namespace mlir::triton::warp {
 namespace {
@@ -19,15 +19,17 @@ public:
   LogicalResult
   matchAndRewrite(Op op, Adaptor adaptor,
                   ConversionPatternRewriter &rewriter) const override {
-    auto pointer = dyn_cast<RankedTensorType>(op.getPtr().getType());
-    auto layout = pointer ? dyn_cast_or_null<gpu::BlockedEncodingAttr>(
-                                pointer.getEncoding())
-                          : gpu::BlockedEncodingAttr{};
-    if (!layout || llvm::any_of(layout.getWarpsPerCTA(),
-                               [](unsigned count) { return count != 1; }))
-      return rewriter.notifyMatchFailure(
-          op, "expected the single-warp GPU layout on the pointer tensor");
-    return lower(op, adaptor, rewriter);
+    if (auto pointer = dyn_cast<RankedTensorType>(op.getPtr().getType())) {
+      Attribute encoding = pointer.getEncoding();
+      if (isa_and_nonnull<DistributionAttr>(encoding))
+        return lower(op, adaptor, rewriter);
+      auto blocked = dyn_cast_or_null<gpu::BlockedEncodingAttr>(encoding);
+      if (blocked && llvm::all_of(blocked.getWarpsPerCTA(),
+                                  [](unsigned count) { return count == 1; }))
+        return lower(op, adaptor, rewriter);
+    }
+    return rewriter.notifyMatchFailure(
+        op, "expected a single-warp layout on the pointer tensor");
   }
 
 private:
